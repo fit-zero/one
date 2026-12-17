@@ -1,0 +1,6 @@
+{
+  "name": "StreamVault",
+  "description": "Cloud video vault with 360p-1080p transcoding, streaming, link sharing, and secure access control.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

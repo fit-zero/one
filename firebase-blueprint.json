@@ -1,0 +1,107 @@
+{
+  "entities": {
+    "VideoAsset": {
+      "title": "VideoAsset",
+      "description": "Cloud video vault metadata record with 360p-1080p background transcoding variants and 4-tier access control.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string" },
+        "ownerEmail": { "type": "string" },
+        "ownerName": { "type": "string" },
+        "title": { "type": "string" },
+        "description": { "type": "string" },
+        "originalExtension": { "type": "string" },
+        "mimeType": { "type": "string" },
+        "durationMs": { "type": "integer" },
+        "originalSizeBytes": { "type": "integer" },
+        "sourceType": {
+          "type": "string",
+          "enum": ["LOCAL_VAULT", "REMOTE_STREAM"]
+        },
+        "remoteStreamUrl": { "type": "string" },
+        "transcodeStatus": {
+          "type": "string",
+          "enum": ["QUEUED", "PROCESSING", "COMPLETED", "PARTIAL"]
+        },
+        "variants": {
+          "type": "object",
+          "description": "Map of 360p, 480p, 720p, 1080p variant metadata."
+        },
+        "accessMode": {
+          "type": "string",
+          "enum": ["PRIVATE", "RESTRICTED", "UNLISTED", "PUBLIC"]
+        },
+        "allowedEmails": { "type": "array" },
+        "shareCode": { "type": "string" },
+        "passwordProtected": { "type": "boolean" },
+        "passwordSalt": { "type": "string" },
+        "passwordHash": { "type": "string" },
+        "expiresAt": { "type": "string", "format": "date-time" },
+        "linkRevoked": { "type": "boolean" },
+        "viewCount": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId", "ownerEmail", "ownerName", "title", "originalExtension",
+        "mimeType", "durationMs", "originalSizeBytes", "sourceType",
+        "transcodeStatus", "variants", "accessMode", "allowedEmails",
+        "shareCode", "passwordProtected", "linkRevoked", "viewCount",
+        "createdAt", "updatedAt"
+      ]
+    },
+    "ShareLinkRecord": {
+      "title": "ShareLinkRecord",
+      "description": "Direct lookup mapping from shareCode to videoId and share status.",
+      "type": "object",
+      "properties": {
+        "videoId": { "type": "string" },
+        "ownerId": { "type": "string" },
+        "accessMode": {
+          "type": "string",
+          "enum": ["PRIVATE", "RESTRICTED", "UNLISTED", "PUBLIC"]
+        },
+        "linkRevoked": { "type": "boolean" },
+        "expiresAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["videoId", "ownerId", "accessMode", "linkRevoked", "createdAt", "updatedAt"]
+    },
+    "AccessLogEntry": {
+      "title": "AccessLogEntry",
+      "description": "Immutable stream and link access audit entry under a video.",
+      "type": "object",
+      "properties": {
+        "videoId": { "type": "string" },
+        "ownerId": { "type": "string" },
+        "viewerUid": { "type": "string" },
+        "viewerEmail": { "type": "string" },
+        "action": {
+          "type": "string",
+          "enum": ["STREAM", "LINK_OPEN", "PASSWORD_FAILED", "ACCESS_DENIED"]
+        },
+        "resolutionPlayed": {
+          "type": "string",
+          "enum": ["AUTO_ABR", "360p", "480p", "720p", "1080p", "NONE"]
+        },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["videoId", "ownerId", "viewerUid", "viewerEmail", "action", "resolutionPlayed", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/videos/{videoId}": {
+      "schema": { "$ref": "#/entities/VideoAsset" },
+      "description": "Cloud video vault records with 4-tier visibility and 360p-1080p transcoding variants."
+    },
+    "/videos/{videoId}/accessLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AccessLogEntry" },
+      "description": "Audit log of streaming and link verification events for a video."
+    },
+    "/shareLinks/{shareCode}": {
+      "schema": { "$ref": "#/entities/ShareLinkRecord" },
+      "description": "Direct get-only lookup table mapping share codes to video documents."
+    }
+  }
+}

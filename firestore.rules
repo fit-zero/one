@@ -1,0 +1,219 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: deny everything unless explicitly matched and allowed below.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 3 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function hasVerifiedEmail() {
+      return isSignedIn() &&
+             request.auth.token.email_verified == true &&
+             request.auth.token.email is string;
+    }
+
+    function isNotExpired(videoData) {
+      return !('expiresAt' in videoData) ||
+             videoData.expiresAt == null ||
+             videoData.expiresAt > request.time;
+    }
+
+    function isAuthorizedCollaborator(videoData) {
+      return videoData.accessMode == 'RESTRICTED' &&
+             videoData.linkRevoked == false &&
+             hasVerifiedEmail() &&
+             request.auth.token.email.lower() in videoData.allowedEmails;
+    }
+
+    function isLinkOrPublicActive(videoData) {
+      return videoData.accessMode in ['UNLISTED', 'PUBLIC'] &&
+             videoData.linkRevoked == false &&
+             isNotExpired(videoData);
+    }
+
+    function canViewVideo(videoData) {
+      return videoData.ownerId == request.auth.uid ||
+             (isAuthorizedCollaborator(videoData) && isNotExpired(videoData)) ||
+             isLinkOrPublicActive(videoData);
+    }
+
+    function isValidVideo(data) {
+      return data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+             data.ownerEmail is string && data.ownerEmail.size() >= 3 && data.ownerEmail.size() <= 120 &&
+             data.ownerName is string && data.ownerName.size() <= 100 &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+             (!('description' in data) || data.description == null || (data.description is string && data.description.size() <= 500)) &&
+             data.originalExtension is string && data.originalExtension.size() >= 1 && data.originalExtension.size() <= 16 &&
+             data.mimeType is string && data.mimeType.size() >= 6 && data.mimeType.size() <= 80 && data.mimeType.matches('^video/.*$') &&
+             data.durationMs is int && data.durationMs >= 0 &&
+             data.originalSizeBytes is int && data.originalSizeBytes >= 0 &&
+             data.sourceType in ['LOCAL_VAULT', 'REMOTE_STREAM'] &&
+             (!('remoteStreamUrl' in data) || data.remoteStreamUrl == null || (data.remoteStreamUrl is string && data.remoteStreamUrl.size() <= 1000)) &&
+             data.transcodeStatus in ['QUEUED', 'PROCESSING', 'COMPLETED', 'PARTIAL'] &&
+             data.variants is map && data.variants.keys().hasOnly(['360p', '480p', '720p', '1080p']) &&
+             data.accessMode in ['PRIVATE', 'RESTRICTED', 'UNLISTED', 'PUBLIC'] &&
+             data.allowedEmails is list && data.allowedEmails.size() <= 20 &&
+             (data.allowedEmails.size() == 0 || data.allowedEmails[0] is string) &&
+             data.shareCode is string && data.shareCode.size() >= 6 && data.shareCode.size() <= 32 && data.shareCode.matches('^[a-zA-Z0-9_\\-]+$') &&
+             data.passwordProtected is bool &&
+             (!('passwordSalt' in data) || data.passwordSalt == null || (data.passwordSalt is string && data.passwordSalt.size() <= 64)) &&
+             (!('passwordHash' in data) || data.passwordHash == null || (data.passwordHash is string && data.passwordHash.size() <= 128)) &&
+             (!('expiresAt' in data) || data.expiresAt == null || data.expiresAt is timestamp) &&
+             data.linkRevoked is bool &&
+             data.viewCount is int && data.viewCount >= 0 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidShareLink(data) {
+      return data.videoId is string && isValidId(data.videoId) &&
+             data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+             data.accessMode in ['PRIVATE', 'RESTRICTED', 'UNLISTED', 'PUBLIC'] &&
+             data.linkRevoked is bool &&
+             (!('expiresAt' in data) || data.expiresAt == null || data.expiresAt is timestamp) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidAccessLog(data) {
+      return data.videoId is string && isValidId(data.videoId) &&
+             data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+             data.viewerUid is string && data.viewerUid.size() >= 1 && data.viewerUid.size() <= 128 &&
+             data.viewerEmail is string && data.viewerEmail.size() <= 120 &&
+             data.action in ['STREAM', 'LINK_OPEN', 'PASSWORD_FAILED', 'ACCESS_DENIED'] &&
+             data.resolutionPlayed in ['AUTO_ABR', '360p', '480p', '720p', '1080p', 'NONE'] &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    match /videos/{videoId} {
+      allow get: if isSignedIn() && isValidId(videoId) && canViewVideo(existing());
+
+      allow list: if isSignedIn() && (
+        existing().ownerId == request.auth.uid ||
+        isAuthorizedCollaborator(existing()) ||
+        (existing().accessMode == 'PUBLIC' && existing().linkRevoked == false)
+      );
+
+      allow create: if isSignedIn() &&
+                       isValidId(videoId) &&
+                       isValidVideo(incoming()) &&
+                       incoming().ownerId == request.auth.uid &&
+                       incoming().viewCount == 0 &&
+                       incoming().keys().hasAll([
+                         'ownerId', 'ownerEmail', 'ownerName', 'title', 'originalExtension',
+                         'mimeType', 'durationMs', 'originalSizeBytes', 'sourceType',
+                         'transcodeStatus', 'variants', 'accessMode', 'allowedEmails', 'shareCode',
+                         'passwordProtected', 'linkRevoked', 'viewCount', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'ownerId', 'ownerEmail', 'ownerName', 'title', 'description',
+                         'originalExtension', 'mimeType', 'durationMs', 'originalSizeBytes',
+                         'sourceType', 'remoteStreamUrl', 'transcodeStatus', 'variants', 'accessMode',
+                         'allowedEmails', 'shareCode', 'passwordProtected', 'passwordSalt',
+                         'passwordHash', 'expiresAt', 'linkRevoked', 'viewCount',
+                         'createdAt', 'updatedAt'
+                       ]);
+
+      allow update: if isSignedIn() && isValidId(videoId) && isValidVideo(incoming()) && (
+        // Action 1: Owner updates metadata, transcoding variants/status, ACL, or share link settings
+        (
+          existing().ownerId == request.auth.uid &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().ownerEmail == existing().ownerEmail &&
+          incoming().originalExtension == existing().originalExtension &&
+          incoming().mimeType == existing().mimeType &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'description', 'transcodeStatus', 'variants', 'remoteStreamUrl',
+            'accessMode', 'allowedEmails', 'shareCode', 'passwordProtected',
+            'passwordSalt', 'passwordHash', 'expiresAt', 'linkRevoked', 'updatedAt'
+          ])
+        ) ||
+        // Action 2: Authorized viewer increments view counter during stream start
+        (
+          canViewVideo(existing()) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().viewCount == existing().viewCount + 1 &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['viewCount', 'updatedAt'])
+        )
+      );
+
+      allow delete: if isSignedIn() && isValidId(videoId) && existing().ownerId == request.auth.uid;
+
+      match /accessLogs/{logId} {
+        allow get, list: if isSignedIn() && existing().ownerId == request.auth.uid;
+
+        allow create: if isSignedIn() &&
+                         isValidId(videoId) &&
+                         isValidId(logId) &&
+                         isValidAccessLog(incoming()) &&
+                         incoming().videoId == videoId &&
+                         incoming().viewerUid == request.auth.uid &&
+                         incoming().keys().hasAll([
+                           'videoId', 'ownerId', 'viewerUid', 'viewerEmail',
+                           'action', 'resolutionPlayed', 'createdAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'videoId', 'ownerId', 'viewerUid', 'viewerEmail',
+                           'action', 'resolutionPlayed', 'createdAt'
+                         ]) &&
+                         exists(/databases/$(database)/documents/videos/$(videoId)) &&
+                         get(/databases/$(database)/documents/videos/$(videoId)).data.ownerId == incoming().ownerId &&
+                         canViewVideo(get(/databases/$(database)/documents/videos/$(videoId)).data);
+
+        allow update: if false;
+        allow delete: if isSignedIn() && isValidId(videoId) && isValidId(logId) && existing().ownerId == request.auth.uid;
+      }
+    }
+
+    match /shareLinks/{shareCode} {
+      // Get-only lookup by exact shareCode; listing all links is strictly forbidden.
+      allow get: if isSignedIn() && isValidId(shareCode);
+      allow list: if false;
+
+      allow create: if isSignedIn() &&
+                       isValidId(shareCode) &&
+                       isValidShareLink(incoming()) &&
+                       incoming().ownerId == request.auth.uid &&
+                       incoming().keys().hasAll([
+                         'videoId', 'ownerId', 'accessMode', 'linkRevoked', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'videoId', 'ownerId', 'accessMode', 'linkRevoked', 'expiresAt', 'createdAt', 'updatedAt'
+                       ]) &&
+                       exists(/databases/$(database)/documents/videos/$(incoming().videoId)) &&
+                       get(/databases/$(database)/documents/videos/$(incoming().videoId)).data.ownerId == request.auth.uid;
+
+      allow update: if isSignedIn() &&
+                       isValidId(shareCode) &&
+                       isValidShareLink(incoming()) &&
+                       existing().ownerId == request.auth.uid &&
+                       incoming().ownerId == existing().ownerId &&
+                       incoming().videoId == existing().videoId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'accessMode', 'linkRevoked', 'expiresAt', 'updatedAt'
+                       ]);
+
+      allow delete: if isSignedIn() && isValidId(shareCode) && existing().ownerId == request.auth.uid;
+    }
+  }
+}
