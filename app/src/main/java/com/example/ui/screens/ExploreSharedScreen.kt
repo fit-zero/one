@@ -74,6 +74,7 @@ fun ExploreSharedScreen(
     onSubmitSharePassword: (VideoAsset, String) -> Unit,
     onDismissShareGate: () -> Unit,
     onPlayVideo: (VideoAsset) -> Unit,
+    onDownloadVideo: (VideoAsset) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var shareInput by remember { mutableStateOf("") }
@@ -260,7 +261,10 @@ fun ExploreSharedScreen(
                                     video = video,
                                     thumbnailFile = resolveThumbnail(video.id),
                                     isOwner = video.ownerId == currentUserId,
-                                    onPlayClick = { onPlayVideo(video) }
+                                    onPlayClick = { onPlayVideo(video) },
+                                    onDownloadClick = if (video.allowDownload || video.ownerId == currentUserId) {
+                                        { onDownloadVideo(video) }
+                                    } else null
                                 )
                             }
                         }

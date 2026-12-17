@@ -24,6 +24,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Lock
@@ -77,6 +78,7 @@ fun VideoVaultCard(
     isOwner: Boolean,
     onPlayClick: () -> Unit,
     onShareClick: (() -> Unit)? = null,
+    onDownloadClick: (() -> Unit)? = null,
     onDeleteClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
@@ -309,14 +311,62 @@ fun VideoVaultCard(
                     }
                 }
 
-                if (isOwner && (onShareClick != null || onDeleteClick != null)) {
+                if (video.parsedAccessMode != AccessMode.PRIVATE) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = if (video.allowDownload) Icons.Filled.Download else Icons.Filled.Lock,
+                            contentDescription = null,
+                            tint = if (video.allowDownload) EmeraldReady else StudioAmber,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = if (video.allowDownload) "อนุญาตให้ดาวน์โหลด" else "ดูได้อย่างเดียว (ห้ามดาวน์โหลด)",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (video.allowDownload) EmeraldReady else StudioAmber
+                        )
+                    }
+                }
+
+                if ((isOwner && (onShareClick != null || onDeleteClick != null)) || onDownloadClick != null) {
                     Spacer(modifier = Modifier.height(10.dp))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.End,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        if (onShareClick != null) {
+                        if (onDownloadClick != null) {
+                            Surface(
+                                color = EmeraldReady.copy(alpha = 0.14f),
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(1.dp, EmeraldReady.copy(alpha = 0.4f)),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable(onClick = onDownloadClick)
+                                    .testTag("download_button_${video.id}")
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Download,
+                                        contentDescription = "ดาวน์โหลดวิดีโอ",
+                                        tint = EmeraldReady,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = "ดาวน์โหลด",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = EmeraldReady
+                                    )
+                                }
+                            }
+                        }
+                        if (isOwner && onShareClick != null) {
+                            if (onDownloadClick != null) Spacer(modifier = Modifier.width(8.dp))
                             Surface(
                                 color = ElectricCyan.copy(alpha = 0.14f),
                                 shape = RoundedCornerShape(10.dp),
@@ -345,7 +395,7 @@ fun VideoVaultCard(
                                 }
                             }
                         }
-                        if (onDeleteClick != null) {
+                        if (isOwner && onDeleteClick != null) {
                             Spacer(modifier = Modifier.width(8.dp))
                             IconButton(
                                 onClick = onDeleteClick,

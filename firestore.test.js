@@ -44,6 +44,7 @@ function validVideoPayload(overrides = {}) {
     shareCode: "SV9A8B7C",
     passwordProtected: false,
     linkRevoked: false,
+    allowDownload: false,
     viewCount: 0,
     createdAt: now,
     updatedAt: now,
@@ -152,6 +153,32 @@ test("WorkManager variant updates, viewCount ABR logging, and query isolation", 
       action: "STREAM",
       resolutionPlayed: "AUTO_ABR",
       createdAt: new Date(Date.now() - 200),
+    })
+  );
+
+  await assertSucceeds(
+    aliceDb.collection("videos").doc("vid_wm").update({
+      allowDownload: true,
+      updatedAt: new Date(Date.now() - 150),
+    })
+  );
+
+  await assertFails(
+    bobDb.collection("videos").doc("vid_wm").update({
+      allowDownload: false,
+      updatedAt: new Date(Date.now() - 100),
+    })
+  );
+
+  await assertSucceeds(
+    bobDb.collection("videos").doc("vid_wm").collection("accessLogs").doc("log_dl").set({
+      videoId: "vid_wm",
+      ownerId: ALICE_UID,
+      viewerUid: BOB_UID,
+      viewerEmail: BOB_EMAIL,
+      action: "DOWNLOAD",
+      resolutionPlayed: "720p",
+      createdAt: new Date(Date.now() - 100),
     })
   );
 

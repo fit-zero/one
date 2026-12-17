@@ -78,6 +78,7 @@ fun VaultHomeScreen(
     onPlayVideo: (VideoAsset) -> Unit,
     onShareVideo: (VideoAsset) -> Unit,
     onDeleteVideo: (VideoAsset) -> Unit,
+    onDownloadVideo: (VideoAsset) -> Unit = {},
     onCancelTranscode: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -266,6 +267,7 @@ fun VaultHomeScreen(
                                     isOwner = true,
                                     onPlayClick = { onPlayVideo(video) },
                                     onShareClick = { onShareVideo(video) },
+                                    onDownloadClick = { onDownloadVideo(video) },
                                     onDeleteClick = { onDeleteVideo(video) }
                                 )
                             }

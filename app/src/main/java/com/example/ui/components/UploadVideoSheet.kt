@@ -23,12 +23,15 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudUpload
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.HighQuality
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.VideoLibrary
+import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -57,7 +60,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Surface
+import com.example.ai.VideoAiState
 import com.example.data.AccessMode
 import com.example.data.SecurityUtils
 import com.example.data.VideoValidationResult
@@ -67,12 +72,16 @@ import com.example.ui.theme.CinemaElevated
 import com.example.ui.theme.CinemaSlate
 import com.example.ui.theme.CrimsonAlert
 import com.example.ui.theme.ElectricCyan
+import com.example.ui.theme.EmeraldReady
 import com.example.ui.theme.ObsidianBlack
 import com.example.ui.theme.StudioAmber
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun UploadVideoSheet(
+    aiState: VideoAiState = VideoAiState.Idle,
+    onAnalyzeWithAi: (title: String, ext: String, mode: AccessMode, hasPass: Boolean, hasExp: Boolean, allowDownload: Boolean) -> Unit = { _, _, _, _, _, _ -> },
+    onResetAi: () -> Unit = {},
     onDismiss: () -> Unit,
     validateVideo: (Uri) -> VideoValidationResult,
     onStartLocalUpload: (
@@ -82,7 +91,8 @@ fun UploadVideoSheet(
         accessMode: AccessMode,
         allowedEmails: List<String>,
         password: String?,
-        expiryMillis: Long?
+        expiryMillis: Long?,
+        allowDownload: Boolean
     ) -> Unit,
     onAddRemoteStream: (
         title: String,
@@ -91,7 +101,8 @@ fun UploadVideoSheet(
         accessMode: AccessMode,
         allowedEmails: List<String>,
         password: String?,
-        expiryMillis: Long?
+        expiryMillis: Long?,
+        allowDownload: Boolean
     ) -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -112,6 +123,7 @@ fun UploadVideoSheet(
     var passwordEnabled by remember { mutableStateOf(false) }
     var password by remember { mutableStateOf("") }
     var selectedExpiryHours by remember { mutableStateOf<Int?>(null) }
+    var allowDownload by remember { mutableStateOf(false) }
 
     fun handlePickedUri(uri: Uri?) {
         if (uri == null) return
@@ -306,6 +318,79 @@ fun UploadVideoSheet(
                 modifier = Modifier.fillMaxWidth()
             )
 
+            // Gemini AI Metadata Helper
+            val pickedExt = pendingUpload?.validated?.extension ?: "mp4"
+            OutlinedButton(
+                onClick = {
+                    onAnalyzeWithAi(
+                        title.ifBlank { pendingUpload?.validated?.titleWithoutExt ?: "วิดีโอใหม่" },
+                        pickedExt,
+                        accessMode,
+                        passwordEnabled && password.isNotBlank(),
+                        selectedExpiryHours != null,
+                        allowDownload
+                    )
+                },
+                enabled = (title.isNotBlank() || pendingUpload != null) && aiState !is VideoAiState.Loading,
+                border = BorderStroke(1.dp, ElectricCyan.copy(alpha = 0.5f)),
+                modifier = Modifier.fillMaxWidth().testTag("upload_ai_assist_button")
+            ) {
+                if (aiState is VideoAiState.Loading) {
+                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = ElectricCyan)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Gemini AI กำลังช่วยร่างข้อมูล...", color = ElectricCyan)
+                } else {
+                    Icon(Icons.Filled.AutoAwesome, null, tint = ElectricCyan, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("ให้ Gemini AI ช่วยเขียนคำอธิบายและแนะนำสิทธิ์", color = ElectricCyan)
+                }
+            }
+
+            when (aiState) {
+                is VideoAiState.Success -> {
+                    Surface(
+                        color = CinemaElevated,
+                        shape = MaterialTheme.shapes.medium,
+                        border = BorderStroke(1.dp, EmeraldReady.copy(alpha = 0.4f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text("คำแนะนำจาก Gemini AI", style = MaterialTheme.typography.labelMedium, color = EmeraldReady)
+                            Text(aiState.briefing.suggestedDescription, style = MaterialTheme.typography.bodySmall)
+                            if (aiState.briefing.securityAdvice.isNotBlank()) {
+                                Text("ความปลอดภัย: ${aiState.briefing.securityAdvice}", style = MaterialTheme.typography.labelSmall, color = StudioAmber)
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedButton(
+                                    onClick = {
+                                        if (aiState.briefing.suggestedTitle.isNotBlank()) {
+                                            title = aiState.briefing.suggestedTitle
+                                        }
+                                        if (aiState.briefing.suggestedDescription.isNotBlank()) {
+                                            description = aiState.briefing.suggestedDescription
+                                        }
+                                        onResetAi()
+                                    },
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text("ใช้ชื่อ & คำอธิบายนี้")
+                                }
+                            }
+                        }
+                    }
+                }
+                is VideoAiState.Error -> {
+                    Surface(
+                        color = CrimsonAlert.copy(alpha = 0.14f),
+                        shape = MaterialTheme.shapes.medium,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(aiState.message, style = MaterialTheme.typography.bodySmall, color = CrimsonAlert, modifier = Modifier.padding(10.dp))
+                    }
+                }
+                else -> Unit
+            }
+
             // 4-Tier Visibility Selector
             Text(
                 text = "สิทธิ์การมองเห็น",
@@ -423,6 +508,38 @@ fun UploadVideoSheet(
                         )
                     }
                 }
+
+                Text(
+                    text = "สิทธิ์การรับชมและดาวน์โหลด",
+                    style = MaterialTheme.typography.titleSmall
+                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    FilterChip(
+                        selected = !allowDownload,
+                        onClick = { allowDownload = false },
+                        leadingIcon = { Icon(Icons.Filled.Visibility, null, Modifier.size(16.dp)) },
+                        label = { Text("ดูได้อย่างเดียว") },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = StudioAmber.copy(alpha = 0.2f),
+                            selectedLabelColor = StudioAmber
+                        ),
+                        modifier = Modifier.weight(1f).testTag("upload_view_only_chip")
+                    )
+                    FilterChip(
+                        selected = allowDownload,
+                        onClick = { allowDownload = true },
+                        leadingIcon = { Icon(Icons.Filled.Download, null, Modifier.size(16.dp)) },
+                        label = { Text("อนุญาตดาวน์โหลด") },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = EmeraldReady.copy(alpha = 0.2f),
+                            selectedLabelColor = EmeraldReady
+                        ),
+                        modifier = Modifier.weight(1f).testTag("upload_allow_download_chip")
+                    )
+                }
             }
 
             val canSubmit = if (isRemoteMode) {
@@ -435,6 +552,7 @@ fun UploadVideoSheet(
                 onClick = {
                     val expiryMs = selectedExpiryHours?.let { System.currentTimeMillis() + it * 3600_000L }
                     val cleanPass = password.takeIf { passwordEnabled && it.isNotBlank() }
+                    val effectiveDownload = accessMode != AccessMode.PRIVATE && allowDownload
                     if (isRemoteMode) {
                         onAddRemoteStream(
                             title.trim(),
@@ -443,7 +561,8 @@ fun UploadVideoSheet(
                             accessMode,
                             allowedEmails.toList(),
                             cleanPass,
-                            expiryMs
+                            expiryMs,
+                            effectiveDownload
                         )
                     } else {
                         pendingUpload?.let { upload ->
@@ -454,10 +573,12 @@ fun UploadVideoSheet(
                                 accessMode,
                                 allowedEmails.toList(),
                                 cleanPass,
-                                expiryMs
+                                expiryMs,
+                                effectiveDownload
                             )
                         }
                     }
+                    onResetAi()
                     onDismiss()
                 },
                 enabled = canSubmit,

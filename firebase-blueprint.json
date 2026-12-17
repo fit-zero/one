@@ -38,6 +38,7 @@
         "passwordHash": { "type": "string" },
         "expiresAt": { "type": "string", "format": "date-time" },
         "linkRevoked": { "type": "boolean" },
+        "allowDownload": { "type": "boolean" },
         "viewCount": { "type": "integer" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
@@ -79,7 +80,7 @@
         "viewerEmail": { "type": "string" },
         "action": {
           "type": "string",
-          "enum": ["STREAM", "LINK_OPEN", "PASSWORD_FAILED", "ACCESS_DENIED"]
+          "enum": ["STREAM", "LINK_OPEN", "PASSWORD_FAILED", "ACCESS_DENIED", "DOWNLOAD"]
         },
         "resolutionPlayed": {
           "type": "string",

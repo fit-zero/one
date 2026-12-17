@@ -66,6 +66,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import com.example.ai.configureAppCheck
 import com.example.auth.AuthScreen
 import com.example.data.SecurityUtils
 import com.example.data.UiState
@@ -127,6 +128,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        configureAppCheck(this, intent)
         enableEdgeToEdge()
         extractDeepLinkCode(intent)
 
@@ -230,6 +232,7 @@ private fun AuthenticatedVaultShell(
     val activePlayerVideo by viewModel.activePlayerVideo.collectAsStateWithLifecycle()
     val vaultBytes by viewModel.vaultBytes.collectAsStateWithLifecycle()
     val activeTranscodeJobs by viewModel.activeTranscodeJobs.collectAsStateWithLifecycle()
+    val videoAiState by viewModel.videoAiState.collectAsStateWithLifecycle()
 
     var selectedTab by remember { mutableIntStateOf(0) }
     var showUploadSheet by remember { mutableStateOf(false) }
@@ -390,6 +393,7 @@ private fun AuthenticatedVaultShell(
                             onPlayVideo = { video -> viewModel.openVideoForPlayback(video) },
                             onShareVideo = { video -> shareSheetVideoId = video.id },
                             onDeleteVideo = { video -> deleteCandidate = video },
+                            onDownloadVideo = { video -> viewModel.downloadVideo(video) },
                             onCancelTranscode = viewModel::cancelTranscode,
                             modifier = Modifier.padding(innerPadding)
                         )
@@ -404,6 +408,7 @@ private fun AuthenticatedVaultShell(
                             onSubmitSharePassword = { video, pass -> viewModel.submitSharePassword(video, pass) },
                             onDismissShareGate = { viewModel.dismissShareGate() },
                             onPlayVideo = { video -> viewModel.openVideoForPlayback(video) },
+                            onDownloadVideo = { video -> viewModel.downloadVideo(video) },
                             modifier = Modifier.padding(innerPadding)
                         )
 
@@ -422,9 +427,11 @@ private fun AuthenticatedVaultShell(
 
         // Fullscreen Cinema Player Overlay
         activePlayerVideo?.let { playingVideo ->
+            val canDownload = playingVideo.ownerId == user.uid || playingVideo.allowDownload
             VideoPlayerScreen(
                 video = playingVideo,
                 isOwner = playingVideo.ownerId == user.uid,
+                canDownload = canDownload,
                 resolvePlayableUri = viewModel::resolvePlayableUri,
                 prepareLocalResolution = { vid, res, onPct ->
                     viewModel.prepareViewerChosenResolution(vid, res, onPct)
@@ -432,6 +439,9 @@ private fun AuthenticatedVaultShell(
                 onResolutionSwitched = { resLabel ->
                     viewModel.recordResolutionSwitch(playingVideo, resLabel)
                 },
+                onDownloadClick = if (canDownload) {
+                    { resolution -> viewModel.downloadVideo(playingVideo, resolution) }
+                } else null,
                 onOpenShareSettings = if (playingVideo.ownerId == user.uid) {
                     { shareSheetVideoId = playingVideo.id }
                 } else null,
@@ -442,9 +452,25 @@ private fun AuthenticatedVaultShell(
 
     if (showUploadSheet) {
         UploadVideoSheet(
-            onDismiss = { showUploadSheet = false },
+            aiState = videoAiState,
+            onAnalyzeWithAi = { title, ext, mode, hasPass, hasExp, allowDl ->
+                viewModel.generateAiShareBriefing(
+                    title = title,
+                    extension = ext,
+                    accessMode = mode,
+                    passwordProtected = hasPass,
+                    hasExpiration = hasExp,
+                    allowDownload = allowDl,
+                    shareLink = null
+                )
+            },
+            onResetAi = { viewModel.resetAiState() },
+            onDismiss = {
+                viewModel.resetAiState()
+                showUploadSheet = false
+            },
             validateVideo = { uri -> viewModel.validatePickedVideo(appContext, uri) },
-            onStartLocalUpload = { upload, title, desc, mode, emails, pass, expiry ->
+            onStartLocalUpload = { upload, title, desc, mode, emails, pass, expiry, allowDl ->
                 viewModel.uploadLocalVideo(
                     upload = upload,
                     title = title,
@@ -452,10 +478,11 @@ private fun AuthenticatedVaultShell(
                     accessMode = mode,
                     allowedEmails = emails,
                     password = pass,
-                    expiryMillis = expiry
+                    expiryMillis = expiry,
+                    allowDownload = allowDl
                 )
             },
-            onAddRemoteStream = { title, url, desc, mode, emails, pass, expiry ->
+            onAddRemoteStream = { title, url, desc, mode, emails, pass, expiry, allowDl ->
                 viewModel.addRemoteVideoLink(
                     title = title,
                     streamUrl = url,
@@ -463,7 +490,8 @@ private fun AuthenticatedVaultShell(
                     accessMode = mode,
                     allowedEmails = emails,
                     password = pass,
-                    expiryMillis = expiry
+                    expiryMillis = expiry,
+                    allowDownload = allowDl
                 )
             }
         )
@@ -473,8 +501,25 @@ private fun AuthenticatedVaultShell(
         ShareAccessSheet(
             video = shareSheetVideo,
             accessLogs = selectedVideoLogs,
-            onDismiss = { shareSheetVideoId = null },
-            onSave = { title, mode, emails, passEnabled, newPass, expiryMs, clearExp, revoked ->
+            aiState = videoAiState,
+            onAnalyzeShareWithAi = { title, mode, hasPass, hasExp, allowDl ->
+                viewModel.generateAiShareBriefing(
+                    title = title,
+                    extension = shareSheetVideo.originalExtension,
+                    accessMode = mode,
+                    passwordProtected = hasPass,
+                    hasExpiration = hasExp,
+                    allowDownload = allowDl,
+                    shareLink = shareSheetVideo.shareWebLink(),
+                    videoIdForThumb = shareSheetVideo.id
+                )
+            },
+            onResetAi = { viewModel.resetAiState() },
+            onDismiss = {
+                viewModel.resetAiState()
+                shareSheetVideoId = null
+            },
+            onSave = { title, mode, emails, passEnabled, newPass, expiryMs, clearExp, revoked, allowDl ->
                 viewModel.updateAccessSettings(
                     video = shareSheetVideo,
                     title = title,
@@ -485,8 +530,12 @@ private fun AuthenticatedVaultShell(
                     newExpiryMillis = expiryMs,
                     clearExpiry = clearExp,
                     linkRevoked = revoked,
+                    allowDownload = allowDl,
                     onComplete = { ok ->
-                        if (ok) shareSheetVideoId = null
+                        if (ok) {
+                            viewModel.resetAiState()
+                            shareSheetVideoId = null
+                        }
                     }
                 )
             },

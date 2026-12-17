@@ -178,7 +178,8 @@ class VideoVaultRepository(
         passwordProtected: Boolean,
         passwordSalt: String?,
         passwordHash: String?,
-        expiresAt: Timestamp?
+        expiresAt: Timestamp?,
+        allowDownload: Boolean = false
     ): Result<String> {
         val docPath = "videos/$videoId"
         return try {
@@ -219,6 +220,7 @@ class VideoVaultRepository(
                 "passwordHash" to passwordHash?.takeIf { passwordProtected && it.isNotBlank() },
                 "expiresAt" to expiresAt,
                 "linkRevoked" to false,
+                "allowDownload" to allowDownload,
                 "viewCount" to 0L,
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
@@ -281,7 +283,8 @@ class VideoVaultRepository(
         passwordSalt: String?,
         passwordHash: String?,
         expiresAt: Timestamp?,
-        linkRevoked: Boolean
+        linkRevoked: Boolean,
+        allowDownload: Boolean
     ): Result<Unit> {
         val docPath = "videos/$videoId"
         return try {
@@ -299,6 +302,7 @@ class VideoVaultRepository(
                 "allowedEmails" to cleanEmails,
                 "passwordProtected" to passwordProtected,
                 "linkRevoked" to linkRevoked,
+                "allowDownload" to allowDownload,
                 "updatedAt" to FieldValue.serverTimestamp()
             )
             if (passwordProtected && !passwordSalt.isNullOrBlank() && !passwordHash.isNullOrBlank()) {

@@ -77,6 +77,7 @@ service cloud.firestore {
              (!('passwordHash' in data) || data.passwordHash == null || (data.passwordHash is string && data.passwordHash.size() <= 128)) &&
              (!('expiresAt' in data) || data.expiresAt == null || data.expiresAt is timestamp) &&
              data.linkRevoked is bool &&
+             (!('allowDownload' in data) || data.allowDownload is bool) &&
              data.viewCount is int && data.viewCount >= 0 &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
@@ -97,7 +98,7 @@ service cloud.firestore {
              data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
              data.viewerUid is string && data.viewerUid.size() >= 1 && data.viewerUid.size() <= 128 &&
              data.viewerEmail is string && data.viewerEmail.size() <= 120 &&
-             data.action in ['STREAM', 'LINK_OPEN', 'PASSWORD_FAILED', 'ACCESS_DENIED'] &&
+             data.action in ['STREAM', 'LINK_OPEN', 'PASSWORD_FAILED', 'ACCESS_DENIED', 'DOWNLOAD'] &&
              data.resolutionPlayed in ['AUTO_ABR', '360p', '480p', '720p', '1080p', 'NONE'] &&
              data.createdAt is timestamp && data.createdAt <= request.time;
     }
@@ -127,7 +128,7 @@ service cloud.firestore {
                          'originalExtension', 'mimeType', 'durationMs', 'originalSizeBytes',
                          'sourceType', 'remoteStreamUrl', 'transcodeStatus', 'variants', 'accessMode',
                          'allowedEmails', 'shareCode', 'passwordProtected', 'passwordSalt',
-                         'passwordHash', 'expiresAt', 'linkRevoked', 'viewCount',
+                         'passwordHash', 'expiresAt', 'linkRevoked', 'allowDownload', 'viewCount',
                          'createdAt', 'updatedAt'
                        ]);
 
@@ -143,7 +144,7 @@ service cloud.firestore {
           incoming().diff(existing()).affectedKeys().hasOnly([
             'title', 'description', 'transcodeStatus', 'variants', 'remoteStreamUrl',
             'accessMode', 'allowedEmails', 'shareCode', 'passwordProtected',
-            'passwordSalt', 'passwordHash', 'expiresAt', 'linkRevoked', 'updatedAt'
+            'passwordSalt', 'passwordHash', 'expiresAt', 'linkRevoked', 'allowDownload', 'updatedAt'
           ])
         ) ||
         // Action 2: Authorized viewer increments view counter during stream start

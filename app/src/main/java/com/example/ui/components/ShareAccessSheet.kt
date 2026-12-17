@@ -20,18 +20,22 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Event
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -62,6 +66,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import com.example.ai.VideoAiState
 import com.example.data.AccessLogEntry
 import com.example.data.AccessMode
 import com.example.data.VideoAsset
@@ -83,6 +88,9 @@ import java.util.Locale
 fun ShareAccessSheet(
     video: VideoAsset,
     accessLogs: List<AccessLogEntry>,
+    aiState: VideoAiState = VideoAiState.Idle,
+    onAnalyzeShareWithAi: (title: String, mode: AccessMode, hasPass: Boolean, hasExp: Boolean, allowDownload: Boolean) -> Unit = { _, _, _, _, _ -> },
+    onResetAi: () -> Unit = {},
     onDismiss: () -> Unit,
     onSave: (
         title: String,
@@ -92,7 +100,8 @@ fun ShareAccessSheet(
         newPassword: String?,
         newExpiryMillis: Long?,
         clearExpiry: Boolean,
-        linkRevoked: Boolean
+        linkRevoked: Boolean,
+        allowDownload: Boolean
     ) -> Unit,
     onToggleRevoked: () -> Unit,
     onRotateLink: () -> Unit,
@@ -114,6 +123,7 @@ fun ShareAccessSheet(
     var newPassword by remember { mutableStateOf("") }
     var customExpiryMillis by remember(video.id) { mutableStateOf(video.expiresAt?.toDate()?.time) }
     var clearExpiry by remember { mutableStateOf(false) }
+    var allowDownload by remember(video.id) { mutableStateOf(video.allowDownload) }
 
     val dateFormatter = remember { SimpleDateFormat("dd MMM yyyy HH:mm", Locale("th", "TH")) }
 
@@ -404,6 +414,104 @@ fun ShareAccessSheet(
                 )
             }
 
+            // View-Only vs Allow Download selector
+            Text("สิทธิ์การดาวน์โหลดของผู้รับชม", style = MaterialTheme.typography.titleSmall)
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                FilterChip(
+                    selected = !allowDownload,
+                    onClick = { allowDownload = false },
+                    leadingIcon = { Icon(Icons.Filled.Visibility, null, Modifier.size(16.dp)) },
+                    label = { Text("ดูได้อย่างเดียว") },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = StudioAmber.copy(alpha = 0.2f),
+                        selectedLabelColor = StudioAmber
+                    ),
+                    modifier = Modifier.weight(1f).testTag("sheet_view_only_chip")
+                )
+                FilterChip(
+                    selected = allowDownload,
+                    onClick = { allowDownload = true },
+                    leadingIcon = { Icon(Icons.Filled.Download, null, Modifier.size(16.dp)) },
+                    label = { Text("อนุญาตดาวน์โหลด") },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = EmeraldReady.copy(alpha = 0.2f),
+                        selectedLabelColor = EmeraldReady
+                    ),
+                    modifier = Modifier.weight(1f).testTag("sheet_allow_download_chip")
+                )
+            }
+
+            // Gemini AI Security & Share Invite Assistant
+            OutlinedButton(
+                onClick = {
+                    onAnalyzeShareWithAi(
+                        title.ifBlank { video.title },
+                        accessMode,
+                        passwordEnabled,
+                        !clearExpiry && customExpiryMillis != null,
+                        allowDownload
+                    )
+                },
+                enabled = aiState !is VideoAiState.Loading,
+                border = BorderStroke(1.dp, ElectricCyan.copy(alpha = 0.5f)),
+                modifier = Modifier.fillMaxWidth().testTag("sheet_ai_assist_button")
+            ) {
+                if (aiState is VideoAiState.Loading) {
+                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = ElectricCyan)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Gemini AI กำลังวิเคราะห์ความปลอดภัย...", color = ElectricCyan)
+                } else {
+                    Icon(Icons.Filled.AutoAwesome, null, tint = ElectricCyan, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("AI วิเคราะห์ความปลอดภัย & ร่างข้อความเชิญ", color = ElectricCyan)
+                }
+            }
+
+            when (aiState) {
+                is VideoAiState.Success -> {
+                    Surface(
+                        color = CinemaElevated,
+                        shape = MaterialTheme.shapes.medium,
+                        border = BorderStroke(1.dp, EmeraldReady.copy(alpha = 0.45f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("คำแนะนำจาก Gemini AI", style = MaterialTheme.typography.labelMedium, color = EmeraldReady)
+                            if (aiState.briefing.securityAdvice.isNotBlank()) {
+                                Text(aiState.briefing.securityAdvice, style = MaterialTheme.typography.bodySmall, color = StudioAmber)
+                            }
+                            if (aiState.briefing.shareInviteMessage.isNotBlank()) {
+                                Text(aiState.briefing.shareInviteMessage, style = MaterialTheme.typography.bodySmall)
+                                OutlinedButton(
+                                    onClick = {
+                                        clipboard.setText(AnnotatedString(aiState.briefing.shareInviteMessage))
+                                        onCopiedMessage("คัดลอกข้อความเชิญจาก Gemini AI แล้ว")
+                                    },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Icon(Icons.Filled.ContentCopy, null, Modifier.size(15.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("คัดลอกข้อความเชิญ")
+                                }
+                            }
+                        }
+                    }
+                }
+                is VideoAiState.Error -> {
+                    Surface(
+                        color = CrimsonAlert.copy(alpha = 0.14f),
+                        shape = MaterialTheme.shapes.medium,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(aiState.message, style = MaterialTheme.typography.bodySmall, color = CrimsonAlert, modifier = Modifier.padding(10.dp))
+                    }
+                }
+                else -> Unit
+            }
+
             // Instant revoke toggle
             OutlinedButton(
                 onClick = onToggleRevoked,
@@ -437,6 +545,7 @@ fun ShareAccessSheet(
 
             Button(
                 onClick = {
+                    onResetAi()
                     onSave(
                         title.trim().ifBlank { video.title },
                         accessMode,
@@ -445,7 +554,8 @@ fun ShareAccessSheet(
                         newPassword.takeIf { it.isNotBlank() },
                         customExpiryMillis,
                         clearExpiry,
-                        video.linkRevoked
+                        video.linkRevoked,
+                        allowDownload
                     )
                 },
                 colors = ButtonDefaults.buttonColors(

@@ -2,8 +2,11 @@ package com.example.ui
 
 import android.content.Context
 import android.net.Uri
+import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.ai.VideoAiAssistant
+import com.example.ai.VideoAiState
 import com.example.data.AccessLogEntry
 import com.example.data.AccessMode
 import com.example.data.SecurityUtils
@@ -25,6 +28,7 @@ import com.example.media.VideoVaultStorage
 import com.google.firebase.Timestamp
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -68,7 +72,8 @@ class VaultViewModel(
     private val vaultStorage: VideoVaultStorage,
     private val transcoder: VideoTranscoder,
     val currentUserId: String,
-    val currentUserEmail: String
+    val currentUserEmail: String,
+    private val aiAssistant: VideoAiAssistant = VideoAiAssistant()
 ) : ViewModel() {
 
     val myVideosState: StateFlow<UiState<List<VideoAsset>>> =
@@ -180,6 +185,9 @@ class VaultViewModel(
                 initialValue = emptyList()
             )
 
+    private val _videoAiState = MutableStateFlow<VideoAiState>(VideoAiState.Idle)
+    val videoAiState: StateFlow<VideoAiState> = _videoAiState.asStateFlow()
+
     private val _snackbarEvents = MutableSharedFlow<String>()
     val snackbarEvents = _snackbarEvents.asSharedFlow()
 
@@ -206,7 +214,8 @@ class VaultViewModel(
         accessMode: AccessMode,
         allowedEmails: List<String>,
         password: String?,
-        expiryMillis: Long?
+        expiryMillis: Long?,
+        allowDownload: Boolean
     ) {
         val videoId = "vid_${UUID.randomUUID().toString().replace("-", "").take(16)}"
         val shareCode = SecurityUtils.generateShareCode()
@@ -257,7 +266,8 @@ class VaultViewModel(
                     passwordProtected = hasPassword,
                     passwordSalt = salt,
                     passwordHash = hash,
-                    expiresAt = expiresAt
+                    expiresAt = expiresAt,
+                    allowDownload = allowDownload
                 )
 
                 if (createRes.isFailure) {
@@ -294,7 +304,8 @@ class VaultViewModel(
         accessMode: AccessMode,
         allowedEmails: List<String>,
         password: String?,
-        expiryMillis: Long?
+        expiryMillis: Long?,
+        allowDownload: Boolean
     ) {
         val cleanUrl = streamUrl.trim()
         if (!cleanUrl.startsWith("https://")) {
@@ -307,7 +318,7 @@ class VaultViewModel(
         val shareCode = SecurityUtils.generateShareCode()
         val hasPassword = !password.isNullOrBlank()
         val salt = if (hasPassword) SecurityUtils.generateSalt() else null
-        val hash = if (hasPassword && salt != null) SecurityUtils.hashPassword(password!!, salt) else null
+        val hash = if (hasPassword && salt != null) SecurityUtils.hashPassword(password, salt) else null
         val expiresAt = expiryMillis?.let { Timestamp(Date(it)) }
         val ext = cleanUrl.substringBefore("?").substringAfterLast(".", "mp4")
             .lowercase().take(12).ifBlank { "mp4" }
@@ -342,7 +353,8 @@ class VaultViewModel(
                 passwordProtected = hasPassword,
                 passwordSalt = salt,
                 passwordHash = hash,
-                expiresAt = expiresAt
+                expiresAt = expiresAt,
+                allowDownload = allowDownload
             )
             if (result.isSuccess) {
                 _snackbarEvents.emit("เพิ่มลิงก์สตรีมมิ่งเข้าคลาวด์สำเร็จ")
@@ -402,12 +414,13 @@ class VaultViewModel(
         newExpiryMillis: Long?,
         clearExpiry: Boolean,
         linkRevoked: Boolean,
+        allowDownload: Boolean,
         onComplete: (Boolean) -> Unit
     ) {
         viewModelScope.launch {
             val shouldUpdateHash = passwordEnabled && !newPassword.isNullOrBlank()
             val salt = if (shouldUpdateHash) SecurityUtils.generateSalt() else video.passwordSalt
-            val hash = if (shouldUpdateHash && salt != null) SecurityUtils.hashPassword(newPassword!!, salt) else video.passwordHash
+            val hash = if (shouldUpdateHash && salt != null) SecurityUtils.hashPassword(newPassword, salt) else video.passwordHash
             val effectiveProtected = passwordEnabled && !salt.isNullOrBlank() && !hash.isNullOrBlank()
 
             val expiresAt = when {
@@ -426,7 +439,8 @@ class VaultViewModel(
                 passwordSalt = salt,
                 passwordHash = hash,
                 expiresAt = expiresAt,
-                linkRevoked = linkRevoked
+                linkRevoked = linkRevoked,
+                allowDownload = allowDownload
             )
             if (result.isSuccess) {
                 _snackbarEvents.emit("บันทึกการตั้งค่าสิทธิ์และลิงก์แชร์แล้ว")
@@ -610,6 +624,86 @@ class VaultViewModel(
         val dir = vaultStorage.videoDir(video.id)
         val sourceCandidate = dir.listFiles()?.firstOrNull { it.name.startsWith("source.") }
         return sourceCandidate?.let { Uri.fromFile(it) }
+    }
+
+    fun downloadVideo(video: VideoAsset, resolution: VideoResolution = VideoResolution.P720) {
+        if (video.ownerId != currentUserId && !video.allowDownload) {
+            notifyMessage("เจ้าของตั้งค่าสิทธิ์ให้ดูได้อย่างเดียว ไม่อนุญาตให้ดาวน์โหลด")
+            return
+        }
+        viewModelScope.launch {
+            val renderedFile = vaultStorage.variantOutputFile(video.id, resolution.label)
+                .takeIf { it.exists() && it.length() > 0L }
+            val sourceFile = vaultStorage.videoDir(video.id).listFiles()
+                ?.firstOrNull { it.name.startsWith("source.") }
+            val localCandidate = renderedFile ?: sourceFile
+
+            val saveRes = vaultStorage.saveVideoToDownloads(
+                title = video.title,
+                extension = if (renderedFile != null) "mp4" else video.originalExtension,
+                mimeType = if (renderedFile != null) "video/mp4" else video.mimeType,
+                localFile = localCandidate,
+                remoteUrl = video.remoteStreamUrl
+            )
+            if (saveRes.isSuccess) {
+                repository.recordStreamEvent(
+                    video = video,
+                    action = "DOWNLOAD",
+                    resolutionPlayed = resolution.label,
+                    incrementView = false
+                )
+                _snackbarEvents.emit(saveRes.getOrThrow())
+            } else {
+                _snackbarEvents.emit(
+                    saveRes.exceptionOrNull()?.localizedMessage ?: "ดาวน์โหลดวิดีโอไม่สำเร็จ"
+                )
+            }
+        }
+    }
+
+    fun generateAiShareBriefing(
+        title: String,
+        extension: String,
+        accessMode: AccessMode,
+        passwordProtected: Boolean,
+        hasExpiration: Boolean,
+        allowDownload: Boolean,
+        shareLink: String?,
+        videoIdForThumb: String? = null
+    ) {
+        viewModelScope.launch {
+            _videoAiState.value = VideoAiState.Loading
+            try {
+                val thumbFile = videoIdForThumb?.let { resolveThumbnailFile(it) }
+                val briefing = aiAssistant.generateShareBriefing(
+                    title = title,
+                    extension = extension,
+                    accessModeTh = accessMode.titleTh,
+                    passwordProtected = passwordProtected,
+                    hasExpiration = hasExpiration,
+                    allowDownload = allowDownload,
+                    shareLink = shareLink,
+                    thumbnailFile = thumbFile
+                )
+                _videoAiState.value = VideoAiState.Success(briefing)
+            } catch (e: TimeoutCancellationException) {
+                Log.e("VaultViewModel", "Gemini AI briefing timed out", e)
+                _videoAiState.value = VideoAiState.Error(
+                    "การวิเคราะห์ด้วย AI ใช้เวลานานเกินกำหนด กรุณาลองใหม่อีกครั้ง"
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e("VaultViewModel", "Gemini AI briefing failed", e)
+                _videoAiState.value = VideoAiState.Error(
+                    e.localizedMessage ?: "ไม่สามารถเชื่อมต่อ Gemini AI ได้"
+                )
+            }
+        }
+    }
+
+    fun resetAiState() {
+        _videoAiState.value = VideoAiState.Idle
     }
 
     fun notifyMessage(msg: String) {

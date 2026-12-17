@@ -32,10 +32,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Forward10
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.HighQuality
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Replay10
@@ -105,9 +107,11 @@ import java.util.Locale
 fun VideoPlayerScreen(
     video: VideoAsset,
     isOwner: Boolean,
+    canDownload: Boolean = isOwner || video.allowDownload,
     resolvePlayableUri: (VideoAsset, VideoResolution) -> Uri?,
     prepareLocalResolution: suspend (VideoAsset, VideoResolution, (Int) -> Unit) -> Uri?,
     onResolutionSwitched: (String) -> Unit = {},
+    onDownloadClick: ((VideoResolution) -> Unit)? = null,
     onOpenShareSettings: (() -> Unit)?,
     onClose: () -> Unit
 ) {
@@ -410,6 +414,45 @@ fun VideoPlayerScreen(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
+                    }
+                    if (canDownload && onDownloadClick != null) {
+                        IconButton(
+                            onClick = { onDownloadClick(activeResolution) },
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("player_download_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Download,
+                                contentDescription = "ดาวน์โหลดวิดีโอ",
+                                tint = EmeraldReady
+                            )
+                        }
+                    } else if (!canDownload) {
+                        Surface(
+                            color = StudioAmber.copy(alpha = 0.16f),
+                            shape = RoundedCornerShape(8.dp),
+                            border = BorderStroke(1.dp, StudioAmber.copy(alpha = 0.45f)),
+                            modifier = Modifier.padding(end = 4.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Lock,
+                                    contentDescription = "ดูอย่างเดียว",
+                                    tint = StudioAmber,
+                                    modifier = Modifier.size(12.dp)
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Text(
+                                    text = "ดูอย่างเดียว",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = StudioAmber
+                                )
+                            }
+                        }
                     }
                     if (isOwner && onOpenShareSettings != null) {
                         IconButton(

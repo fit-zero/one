@@ -140,6 +140,7 @@ data class VideoAsset(
     val passwordHash: String? = null,
     val expiresAt: Timestamp? = null,
     val linkRevoked: Boolean = false,
+    val allowDownload: Boolean = false,
     val viewCount: Long = 0L,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null

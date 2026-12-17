@@ -1,13 +1,20 @@
 package com.example.media
 
+import android.content.ContentValues
 import android.content.Context
 import android.graphics.Bitmap
 import android.media.MediaMetadataRetriever
 import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.net.HttpURLConnection
+import java.net.URL
 
 data class LocalVideoInspection(
     val sourceFile: File,
@@ -78,7 +85,6 @@ class VideoVaultStorage(private val context: Context) {
                 thumbOut = thumb
             }
         } catch (_: Exception) {
-            // Non-fatal: some exotic containers still transcode via Media3 even if MediaMetadataRetriever skips thumbnail
         } finally {
             try {
                 retriever.release()
@@ -94,6 +100,77 @@ class VideoVaultStorage(private val context: Context) {
             height = height,
             sizeBytes = sizeBytes
         )
+    }
+
+    suspend fun saveVideoToDownloads(
+        title: String,
+        extension: String,
+        mimeType: String,
+        localFile: File?,
+        remoteUrl: String?
+    ): Result<String> = withContext(Dispatchers.IO) {
+        try {
+            val safeTitle = title.replace(Regex("[^a-zA-Z0-9ก-๙ _\\-]"), "").trim()
+                .ifBlank { "StreamVault_Video" }.take(60)
+            val safeExt = extension.replace(Regex("[^a-zA-Z0-9]"), "").ifBlank { "mp4" }
+            val fileName = "${safeTitle}_${System.currentTimeMillis() % 10000}.$safeExt"
+
+            val copyInto: (java.io.OutputStream) -> Unit = { out ->
+                when {
+                    localFile != null && localFile.exists() && localFile.length() > 0L -> {
+                        FileInputStream(localFile).use { input ->
+                            input.copyTo(out, bufferSize = 64 * 1024)
+                        }
+                    }
+                    !remoteUrl.isNullOrBlank() && remoteUrl.startsWith("https://") -> {
+                        val conn = (URL(remoteUrl).openConnection() as HttpURLConnection).apply {
+                            connectTimeout = 15_000
+                            readTimeout = 30_000
+                        }
+                        try {
+                            conn.inputStream.use { input ->
+                                input.copyTo(out, bufferSize = 64 * 1024)
+                            }
+                        } finally {
+                            conn.disconnect()
+                        }
+                    }
+                    else -> throw IllegalStateException("ไม่พบไฟล์หรือลิงก์ต้นทางสำหรับดาวน์โหลด")
+                }
+            }
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val values = ContentValues().apply {
+                    put(MediaStore.Downloads.DISPLAY_NAME, fileName)
+                    put(MediaStore.Downloads.MIME_TYPE, mimeType.ifBlank { "video/mp4" })
+                    put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/StreamVault")
+                    put(MediaStore.Downloads.IS_PENDING, 1)
+                }
+                val resolver = context.contentResolver
+                val itemUri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                    ?: throw IllegalStateException("ไม่สามารถสร้างไฟล์ในโฟลเดอร์ดาวน์โหลดได้")
+                try {
+                    resolver.openOutputStream(itemUri)?.use { out ->
+                        copyInto(out)
+                    } ?: throw IllegalStateException("ไม่สามารถเขียนข้อมูลลงโฟลเดอร์ดาวน์โหลดได้")
+                    values.clear()
+                    values.put(MediaStore.Downloads.IS_PENDING, 0)
+                    resolver.update(itemUri, values, null, null)
+                } catch (e: Exception) {
+                    resolver.delete(itemUri, null, null)
+                    throw e
+                }
+                Result.success("บันทึกไฟล์ $fileName ลงใน Downloads/StreamVault แล้ว")
+            } else {
+                val dir = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
+                    ?: File(context.filesDir, "downloads").apply { mkdirs() }
+                val dest = File(dir, fileName)
+                FileOutputStream(dest).use { out -> copyInto(out) }
+                Result.success("บันทึกไฟล์ $fileName แล้ว")
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
     }
 
     suspend fun deleteVideoFiles(videoId: String) = withContext(Dispatchers.IO) {
